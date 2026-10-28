@@ -20,7 +20,6 @@ window.addEventListener("DOMContentLoaded", async () => {
 /* ---------------- corner card ---------------- */
 
 const icons = { ok: "i-ok", partial: "i-warn", none: "i-info", error: "i-err", cancelled: "i-warn" };
-let expanded = false;
 let closeTimer = null;
 let lastState = null;
 
@@ -74,11 +73,9 @@ function render(s) {
     const pages = s.pages || [];
     if (pages.length === 1) add("Szukaj na napiprojekt.pl", () => api().SearchNapi(pages[0].title), true);
     if (s.output) add("Pokaż plik", () => api().ShowFile(s.output), pages.length === 0);
-    if ((s.results || []).length > 1) add(expanded ? "Zwiń" : "Szczegóły", toggleDetails, pages.length > 1);
     add("Zamknij", () => api().Close());
   }
   renderJobs(s);
-  renderResults(s);
   if (done) scheduleClose(s);
   else stopClose();
   fitCard();
@@ -86,28 +83,39 @@ function render(s) {
 
 const kindText = { get: "Pobierz napisy", sync: "Synchronizuj napisy", link: "Napisy z napiprojekt.pl" };
 
-// renderJobs lists the queue when there is more than one job.
+// renderJobs lists the files of all jobs, one row each, when there is more
+// than one: what is being done, then how it went.
 function renderJobs(s) {
   const jobs = s.jobs || [];
-  const queued = jobs.filter((j) => j.status === "queued").length;
+  const rows = jobs.flatMap((j) => (j.items || []).map((it, i) => ({ j, it, i })));
+  const queued = rows.filter((r) => r.it.state === "queued").length;
   $("p-queued").textContent = queued ? `· w kolejce: ${queued}` : "";
   const list = $("p-jobs");
   list.replaceChildren();
-  list.hidden = jobs.length < 2;
-  for (const j of jobs) {
-    const li = el("li", j.status + (j.outcome ? " " + j.outcome : ""));
-    li.append(el("span", "ji"), el("span", "jl", j.label));
-    if (j.status === "queued") {
+  list.hidden = rows.length < 2;
+  for (const { j, it, i } of rows) {
+    const li = el("li", it.state + (it.status ? " " + it.status : ""));
+    li.append(el("span", "ji"), el("span", "jl", it.name));
+    if (it.state === "queued") {
       const b = el("button", "icon");
       b.title = "Usuń z kolejki";
       b.innerHTML = '<svg><use href="#i-close"/></svg>';
-      b.onclick = () => api().RemoveJob(j.id);
+      b.onclick = () => api().RemoveItem(j.id, i);
       li.append(b);
+    } else if (it.page) {
+      const a = el("a", "", "Szukaj");
+      a.title = "Szukaj na napiprojekt.pl";
+      a.onclick = () => api().SearchNapi(it.page);
+      li.append(a);
+    } else if (it.output && (it.status === "ok" || it.status === "synced")) {
+      const a = el("a", "", "Pokaż");
+      a.onclick = () => api().ShowFile(it.output);
+      li.append(a);
     } else li.append(el("span"));
-    let sub = kindText[j.kind] + (j.lang === "ENG" ? " (eng)" : "");
-    if (j.status === "queued") sub += " · w kolejce";
-    else if (j.status === "running") sub += " · trwa…";
-    else if (j.summary) sub += " · " + j.summary;
+    let sub;
+    if (it.state === "queued") sub = kindText[j.kind] + (j.lang === "ENG" ? " (eng)" : "") + " · w kolejce";
+    else if (it.state === "running") sub = it.step || "Czekam…";
+    else sub = it.text || "";
     const why = el("span", "js", sub);
     why.title = sub;
     li.append(why);
@@ -134,42 +142,12 @@ function fitCard() {
   });
 }
 
-function renderResults(s) {
-  const list = $("p-results");
-  list.replaceChildren();
-  for (const r of s.results || []) {
-    const li = el("li", r.status);
-    li.append(el("span", "dot"), el("span", "name", r.name));
-    if (r.page) {
-      const a = el("a", "", "Szukaj na napiprojekt.pl");
-      a.onclick = () => api().SearchNapi(r.page);
-      li.append(a);
-    } else if (r.output && (r.status === "ok" || r.status === "synced")) {
-      const a = el("a", "", "Pokaż");
-      a.onclick = () => api().ShowFile(r.output);
-      li.append(a);
-    } else li.append(el("span"));
-    if (r.text) {
-      const why = el("span", "why", r.text);
-      why.title = r.text;
-      li.append(why);
-    }
-    list.append(li);
-  }
-  list.hidden = !expanded;
-}
-
 // files formats a Polish count: 1 plik, 3 pliki, 5 plików, 22 pliki.
 function files(n) {
   const d = n % 10, t = n % 100;
   if (n === 1) return "1 plik";
   if (d >= 2 && d <= 4 && (t < 12 || t > 14)) return n + " pliki";
   return n + " plików";
-}
-
-function toggleDetails() {
-  expanded = !expanded;
-  render(lastState);
 }
 
 let closeLeft = 0;
@@ -181,7 +159,7 @@ function scheduleClose(s) {
   const bar = $("p-countdown");
   bar.hidden = false;
   closeTimer = setInterval(() => {
-    if (paused || expanded) return;
+    if (paused) return;
     closeLeft--;
     bar.firstElementChild.style.width = (closeLeft / (s.autoClose * 10)) * 100 + "%";
     if (closeLeft <= 0) {

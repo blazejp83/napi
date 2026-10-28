@@ -186,6 +186,9 @@ type Runner struct {
 	// OnStep reports what is being done for a video; it may be called
 	// concurrently from several workers.
 	OnStep func(video string, step Step)
+	// Skip, when set, is asked before each file is started; true leaves it
+	// out with ErrRemoved (the user took it off the queue).
+	Skip func(path string) bool
 
 	mu      sync.Mutex
 	lastReq time.Time
@@ -198,6 +201,11 @@ type Runner struct {
 	syncErr  error
 	syncSlot chan struct{} // one sync at a time: each reads a whole audio track
 }
+
+// ErrRemoved marks a file Runner.Skip left out.
+var ErrRemoved = errors.New("removed from the queue")
+
+func (r *Runner) skip(path string) bool { return r.Skip != nil && r.Skip(path) }
 
 func NewRunner(cfg config.Config) *Runner {
 	nc := napi.NewClient(cfg.Client)
@@ -221,7 +229,12 @@ func (r *Runner) Run(ctx context.Context, videos []string) []Result {
 		go func() {
 			defer wg.Done()
 			for i := range idx {
-				res := r.process(ctx, videos[i])
+				var res Result
+				if r.skip(videos[i]) {
+					res = Result{Video: videos[i], Status: Skipped, Err: ErrRemoved}
+				} else {
+					res = r.process(ctx, videos[i])
+				}
 				results[i] = res
 				progMu.Lock()
 				done++
@@ -1041,7 +1054,12 @@ func FindVideo(sub string, exts []string) (string, error) {
 func (r *Runner) SyncFiles(ctx context.Context, files []string) []Result {
 	results := make([]Result, 0, len(files))
 	for i, sub := range files {
-		res := r.syncFile(ctx, sub)
+		var res Result
+		if r.skip(sub) {
+			res = Result{Video: sub, Status: Skipped, Err: ErrRemoved}
+		} else {
+			res = r.syncFile(ctx, sub)
+		}
 		results = append(results, res)
 		if r.Progress != nil {
 			r.Progress(i+1, len(files), res)

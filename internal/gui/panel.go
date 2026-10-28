@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/blazejp83/napi/internal/app"
@@ -28,11 +28,10 @@ type PanelState struct {
 	Kind    string `json:"kind"` // done: "ok", "partial", "none", "error", "cancelled"
 	Message string `json:"message"`
 
-	Results []ResultView `json:"results"`
-	Pages   []PageView   `json:"pages"`
-	Output  string       `json:"output"`    // single produced file, for "Pokaż plik"
-	Log     string       `json:"log"`       // CSV report path
-	Close   int          `json:"autoClose"` // seconds until the card closes itself, 0 = stays
+	Pages  []PageView `json:"pages"`
+	Output string     `json:"output"`    // single produced file, for "Pokaż plik"
+	Log    string     `json:"log"`       // CSV report path
+	Close  int        `json:"autoClose"` // seconds until the card closes itself, 0 = stays
 
 	Choices []Choice `json:"choices"` // phase "ask": buttons to answer with
 	Jobs    []Job    `json:"jobs"`    // the queue, in order
@@ -45,6 +44,7 @@ type Choice struct {
 	Primary bool   `json:"primary"`
 }
 
+// ResultView is how one file went.
 type ResultView struct {
 	Name   string `json:"name"`
 	Status string `json:"status"` // ok, synced, exists, not-found, error
@@ -76,10 +76,12 @@ func (a *App) getJob(ctx context.Context, j *Job) jobResult {
 	if j.Lang != "" {
 		cfg.Languages = []string{j.Lang}
 	}
-	videos, err := batch.Collect(j.paths, cfg)
-	if err != nil {
-		return jobResult{kind: "error", msg: err.Error()}
+	if j.err != nil {
+		return jobResult{kind: "error", msg: j.err.Error()}
 	}
+	a.mu.Lock()
+	videos := slices.Clone(j.paths)
+	a.mu.Unlock()
 	if len(videos) == 0 {
 		return jobResult{kind: "none", msg: "Nie znaleziono plików wideo."}
 	}
@@ -91,16 +93,12 @@ func (a *App) getJob(ctx context.Context, j *Job) jobResult {
 			return jobResult{kind: "kept", msg: "Zostawiono istniejące napisy."}
 		}
 	}
-	return outcome(a.runRound(ctx, cfg, videos, 0))
+	return outcome(a.runRound(ctx, j, cfg, videos))
 }
 
-func (a *App) runRound(ctx context.Context, cfg config.Config, videos []string, base int) []batch.Result {
-	if len(videos) == 0 {
-		return nil
-	}
+func (a *App) runRound(ctx context.Context, j *Job, cfg config.Config, videos []string) []batch.Result {
 	a.setState(func(s *PanelState) {
-		s.Phase, s.Total, s.Done, s.Choices = "running", base+len(videos), base, nil
-		s.Title, s.Detail, s.Busy = "Szukam napisów…", "", false
+		s.Phase, s.Choices, s.Title, s.Detail, s.Busy = "running", nil, "Szukam napisów…", "", false
 	})
 	r := batch.NewRunner(cfg)
 	r.OnStep = func(video string, step batch.Step) {
@@ -110,27 +108,31 @@ func (a *App) runRound(ctx context.Context, cfg config.Config, videos []string, 
 			s.Busy = step == batch.StepSync && s.Total == 1
 		})
 	}
-	r.Progress = func(done, total int, res batch.Result) {
-		a.setState(func(s *PanelState) { s.Done = base + done })
-	}
-	return r.Run(ctx, videos)
+	a.track(j, r)
+	return kept(r.Run(ctx, videos))
 }
 
 // syncRound re-syncs subtitle files chosen with "Synchronizuj napisy".
-func (a *App) syncRound(ctx context.Context, files []string, base int) []batch.Result {
+func (a *App) syncRound(ctx context.Context, j *Job) []batch.Result {
+	a.mu.Lock()
+	files := slices.Clone(j.paths)
+	a.mu.Unlock()
 	a.setState(func(s *PanelState) {
-		s.Phase, s.Total, s.Done, s.Choices = "running", base+len(files), base, nil
+		s.Phase, s.Choices = "running", nil
 		s.Title, s.Detail = stepText[batch.StepSync]+"…", filepath.Base(files[0])
-		s.Busy = base+len(files) == 1
+		s.Busy = s.Total == 1
 	})
 	r := batch.NewRunner(a.cfg)
 	r.OnStep = func(video string, step batch.Step) {
 		a.setState(func(s *PanelState) { s.Title, s.Detail = stepText[step]+"…", filepath.Base(video) })
 	}
-	r.Progress = func(done, total int, res batch.Result) {
-		a.setState(func(s *PanelState) { s.Done = base + done })
-	}
-	return r.SyncFiles(ctx, files)
+	a.track(j, r)
+	return kept(r.SyncFiles(ctx, files))
+}
+
+// kept drops the files the user took off the queue.
+func kept(results []batch.Result) []batch.Result {
+	return slices.DeleteFunc(results, func(r batch.Result) bool { return errors.Is(r.Err, batch.ErrRemoved) })
 }
 
 // askReplace asks what to do when some videos already have subtitles in
@@ -303,33 +305,36 @@ func summaryText(s batch.Summary, resyncOnly bool) string {
 }
 
 func (a *App) finish(results []batch.Result, kind, msg, output string) {
-	views := make([]ResultView, 0, len(results))
 	var pages []PageView
 	seen := map[string]bool{}
 	for _, r := range results {
-		v := ResultView{Name: filepath.Base(r.Video), Status: string(r.Status), Output: r.Output, Text: resultText(r)}
-		if r.Status == batch.Downloaded && (r.Source == batch.FromOSSynced || r.Source == batch.FromNapiOther || r.Source == batch.FromResync) {
-			v.Status = "synced"
+		if r.Status == batch.NotFound && r.Movie != nil && !seen[r.Movie.ID] {
+			seen[r.Movie.ID] = true
+			pages = append(pages, PageView{Name: r.Movie.Name(), Title: r.Movie.Title})
 		}
-		if r.Status == batch.NotFound && r.Movie != nil {
-			v.Page = r.Movie.Title
-			v.Text = "NapiProjekt zna film: " + r.Movie.Name()
-			if !seen[r.Movie.ID] {
-				seen[r.Movie.ID] = true
-				pages = append(pages, PageView{Name: r.Movie.Name(), Title: r.Movie.Title})
-			}
-		}
-		views = append(views, v)
 	}
-	// Problems first, then synced, then the rest.
-	rank := map[string]int{"error": 0, "not-found": 1, "synced": 2, "ok": 3, "exists": 4}
-	sort.SliceStable(views, func(i, j int) bool { return rank[views[i].Status] < rank[views[j].Status] })
 	a.setState(func(s *PanelState) {
 		s.Phase, s.Kind, s.Message, s.Busy, s.Choices = "done", kind, msg, false, nil
 		s.Title, s.Detail = doneTitle(kind), ""
-		s.Results, s.Pages, s.Output = views, pages, output
+		s.Pages, s.Output = pages, output
 		s.Done = s.Total
 	})
+}
+
+// resultView is a file's row once it is done.
+func resultView(r batch.Result) ResultView {
+	v := ResultView{Name: filepath.Base(r.Video), Status: string(r.Status), Output: r.Output, Text: resultText(r)}
+	if r.Status == batch.Downloaded && (r.Source == batch.FromOSSynced || r.Source == batch.FromNapiOther || r.Source == batch.FromResync) {
+		v.Status = "synced"
+	}
+	if errors.Is(r.Err, context.Canceled) {
+		v.Status = "cancelled"
+	}
+	if r.Status == batch.NotFound && r.Movie != nil {
+		v.Page = r.Movie.Title
+		v.Text = "NapiProjekt zna film: " + r.Movie.Name()
+	}
+	return v
 }
 
 func doneTitle(kind string) string {
@@ -357,7 +362,7 @@ func (a *App) finishError(msg string) {
 func (a *App) linkJob(ctx context.Context, j *Job) jobResult {
 	hash := j.paths[0]
 	a.setState(func(s *PanelState) {
-		s.Phase, s.Title, s.Detail, s.Busy, s.Total, s.Done, s.Choices = "running", "Pobieram napisy z NapiProjekt…", "napiprojekt:"+hash, true, 1, 0, nil
+		s.Phase, s.Title, s.Detail, s.Busy, s.Choices = "running", "Pobieram napisy z NapiProjekt…", "napiprojekt:"+hash, true, nil
 	})
 	r := batch.NewRunner(a.cfg)
 	sub, err := app.DownloadNapiHash(ctx, r, hash)
