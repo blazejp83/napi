@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -248,6 +250,15 @@ func (t *Tools) Sync(ctx context.Context, ref, srt string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
+	// With several audio tracks alass may listen to a commentary instead
+	// of the film, so it gets the main track on its own.
+	if idx, ok := t.mainAudio(ctx, ref); ok {
+		wav := filepath.Join(dir, "audio.wav")
+		if err := t.extractAudio(ctx, ref, idx, wav); err != nil {
+			return "", err
+		}
+		ref = wav
+	}
 	cmd := exec.CommandContext(ctx, t.Alass, "--encoding-inc", "utf-8", ref, in, out)
 	cmd.Env = append(os.Environ(), t.Env...)
 	proc.HideWindow(cmd)
@@ -324,6 +335,79 @@ func (t *Tools) ExtractTrack(ctx context.Context, video string, track Track, out
 	defer cancel()
 	cmd := exec.CommandContext(ctx, t.FFmpeg, "-v", "error", "-y", "-i", video,
 		"-map", fmt.Sprintf("0:%d", track.Index), "-c:s", "srt", out)
+	proc.HideWindow(cmd)
+	var log bytes.Buffer
+	cmd.Stderr = &log
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("ffmpeg: %v: %s", err, lastLines(log.String(), 2))
+	}
+	return nil
+}
+
+// AudioStream is an audio track as ffprobe describes it.
+type AudioStream struct {
+	Index       int `json:"index"`
+	Disposition struct {
+		Default        int `json:"default"`
+		Comment        int `json:"comment"`
+		VisualImpaired int `json:"visual_impaired"`
+	} `json:"disposition"`
+	Tags struct {
+		Title string `json:"title"`
+	} `json:"tags"`
+}
+
+// mainAudio returns the stream index of a video's main audio track. ok is
+// false when there is nothing to choose: one audio track or none (ref is a
+// subtitle file), or ffprobe is not available.
+func (t *Tools) mainAudio(ctx context.Context, video string) (int, bool) {
+	if t.FFprobe == "" || t.FFmpeg == "" {
+		return 0, false
+	}
+	pctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(pctx, t.FFprobe, "-v", "error", "-select_streams", "a",
+		"-show_entries", "stream=index:stream_disposition=default,comment,visual_impaired:stream_tags=title",
+		"-of", "json", video)
+	proc.HideWindow(cmd)
+	b, err := cmd.Output()
+	if err != nil {
+		return 0, false
+	}
+	var r struct{ Streams []AudioStream }
+	if json.Unmarshal(b, &r) != nil || len(r.Streams) < 2 {
+		return 0, false
+	}
+	return PickAudio(r.Streams), true
+}
+
+var reExtraAudio = regexp.MustCompile(`(?i)comment|komentarz|descript|audio ?desc|audiodeskrypcja|\bAD\b`)
+
+// PickAudio chooses the track with the film's dialogue: not a commentary or
+// audio description, the default one if possible, else the first.
+func PickAudio(streams []AudioStream) int {
+	var main []AudioStream
+	for _, s := range streams {
+		if s.Disposition.Comment == 0 && s.Disposition.VisualImpaired == 0 && !reExtraAudio.MatchString(s.Tags.Title) {
+			main = append(main, s)
+		}
+	}
+	if len(main) == 0 {
+		main = streams
+	}
+	for _, s := range main {
+		if s.Disposition.Default == 1 {
+			return s.Index
+		}
+	}
+	return main[0].Index
+}
+
+// extractAudio writes one audio stream as mono 16 kHz WAV, enough for
+// alass's speech detection.
+func (t *Tools) extractAudio(ctx context.Context, video string, index int, out string) error {
+	cmd := exec.CommandContext(ctx, t.FFmpeg, "-v", "error", "-y", "-i", video,
+		"-map", fmt.Sprintf("0:%d", index), "-ac", "1", "-ar", "16000", out)
 	proc.HideWindow(cmd)
 	var log bytes.Buffer
 	cmd.Stderr = &log
