@@ -43,13 +43,17 @@ print('%016x'%h)`
 
 func TestGuessTitle(t *testing.T) {
 	for in, want := range map[string]Guess{
-		`Z:\Filmy\4 Months, 3 Weeks and 2 Days (2007) (1080p x265 Silence).mkv`: {Title: "4 Months, 3 Weeks and 2 Days", Year: 2007},
-		"The.Big.Lebowski.1998.1080p.BluRay.x264-AMIABLE.mkv":                   {Title: "The Big Lebowski", Year: 1998},
-		"Blade Runner 2049 (2017).mkv":                                          {Title: "Blade Runner 2049", Year: 2017},
-		"All.Her.Fault.S01E04.1080p.WEB.H264-SYLiX.mkv":                         {Title: "All Her Fault", Season: 1, Episode: 4},
-		"Show.Name.2019.S02E15.720p.WEB.h264.mkv":                               {Title: "Show Name", Year: 2019, Season: 2, Episode: 15},
-		"Show Name (2025) - s1e3.mkv":                                           {Title: "Show Name", Year: 2025, Season: 1, Episode: 3},
-		"some_movie_1080p_x265.mp4":                                             {Title: "some movie"},
+		`Z:\Filmy\4 Months, 3 Weeks and 2 Days (2007) (1080p x265 Silence).mkv`:                                  {Title: "4 Months, 3 Weeks and 2 Days", Year: 2007},
+		"The.Big.Lebowski.1998.1080p.BluRay.x264-AMIABLE.mkv":                                                    {Title: "The Big Lebowski", Year: 1998},
+		"Blade Runner 2049 (2017).mkv":                                                                           {Title: "Blade Runner 2049", Year: 2017},
+		"All.Her.Fault.S01E04.1080p.WEB.H264-SYLiX.mkv":                                                          {Title: "All Her Fault", Season: 1, Episode: 4},
+		"Show.Name.2019.S02E15.720p.WEB.h264.mkv":                                                                {Title: "Show Name", Year: 2019, Season: 2, Episode: 15},
+		"Show Name (2025) - s1e3.mkv":                                                                            {Title: "Show Name", Year: 2025, Season: 1, Episode: 3},
+		"The Haunting of Hill House_S01E01 [10Bit HDR] [1080p.WEB-DL.H265.EAC3-FT] [ENG-Lektor PL] [Alusia].mkv": {Title: "The Haunting of Hill House", Season: 1, Episode: 1},
+		"Show_Name_S03E07_720p.mkv":                                                                              {Title: "Show Name", Season: 3, Episode: 7},
+		"Show.Name.S01E01E02.mkv":                                                                                {Title: "Show Name", Season: 1, Episode: 1},
+		"Mass.Effect.S01.mkv":                                                                                    {Title: "Mass Effect S01"},
+		"some_movie_1080p_x265.mp4":                                                                              {Title: "some movie"},
 	} {
 		if got := GuessTitle(filepath.FromSlash(strings.ReplaceAll(in, `\`, "/"))); got != want {
 			t.Errorf("GuessTitle(%q) = %+v; want %+v", in, got, want)

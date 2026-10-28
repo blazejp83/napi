@@ -157,7 +157,8 @@ type Guess struct {
 	Season, Episode int // set for "Show.Name.S01E04" style names
 }
 
-var reSxxEyy = regexp.MustCompile(`(?i)^(.*?)[\s._\-]*\bS(\d{1,2})E(\d{1,3})\b`)
+// Not \b: "_" is a word character, and "Show_S01E04" is a common spelling.
+var reSxxEyy = regexp.MustCompile(`(?i)^(.*?)(?:^|[\s._\-\[(]+)S(\d{1,2})E(\d{1,3})(?:\D|$)`)
 
 // GuessTitle extracts a search title from a video file name, e.g.
 // "4 Months, 3 Weeks and 2 Days (2007) (1080p x265).mkv" -> "4 Months, 3 Weeks and 2 Days", 2007
