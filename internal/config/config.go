@@ -51,12 +51,21 @@ type Config struct {
 	// needs an API key (opensubtitles.com/consumers); downloading also needs
 	// the account's username and password.
 	OpenSubtitles OpenSubtitles `json:"openSubtitles"`
+	// Napisy24 is searched after NapiProjekt, for Polish subtitles; it needs
+	// no account.
+	Napisy24 Napisy24 `json:"napisy24"`
 	// Sync allows subtitles made for another release of the same movie,
 	// aligned to the video's audio with alass.
 	Sync bool `json:"sync"`
 	// AlassPath overrides the alass executable; by default napi uses one on
 	// PATH or downloads the pinned release on first use.
 	AlassPath string `json:"alassPath"`
+}
+
+type Napisy24 struct {
+	Enabled bool `json:"enabled"`
+	// Endpoint overrides the API base URL (default http://napisy24.pl/run/).
+	Endpoint string `json:"endpoint,omitempty"`
 }
 
 type OpenSubtitles struct {
@@ -77,6 +86,7 @@ func Default() Config {
 		DefaultFPS: 23.976,
 		Client:     napi.DefaultClient,
 		Sync:       true,
+		Napisy24:   Napisy24{Enabled: true},
 		Extensions: []string{"avi", "mkv", "mp4", "m4v", "mov", "wmv", "mpg", "mpeg", "ts", "m2ts",
 			"vob", "divx", "flv", "webm", "ogm", "rmvb", "3gp", "asf"},
 	}

@@ -2,7 +2,7 @@
 
 # Napi
 
-Subtitles for your films in one right-click. Napi finds Polish (or English) subtitles on [NapiProjekt](https://napiprojekt.pl) and [OpenSubtitles](https://www.opensubtitles.com) for single videos or whole folder trees. When no subtitles exist for your exact release, it takes the closest one and **syncs it to your file's audio**.
+Subtitles for your films in one right-click. Napi finds Polish (or English) subtitles on [NapiProjekt](https://napiprojekt.pl), [Napisy24](https://napisy24.pl) and [OpenSubtitles](https://www.opensubtitles.com) for single videos or whole folder trees. When no subtitles exist for your exact release, it takes the closest one and **syncs it to your file's audio**.
 
 Windows 10/11, two portable executables, no installer, no admin rights.
 
@@ -65,7 +65,7 @@ napi sync Film.mkv inne-napisy.txt    # align other subtitles to a video
 napi sync Film.mkv napiprojekt:<hash> # …or a version linked on napiprojekt.pl
 napi search Film.mkv                  # OpenSubtitles candidates, best first
 napi account                          # OpenSubtitles login and downloads left
-napi hash Film.mkv                    # NapiProjekt hash, frame rate
+napi hash Film.mkv                    # NapiProjekt hash, moviehash, frame rate
 napi config [init [--portable]]       # show or write the settings file
 napi menu install | uninstall         # Explorer menu and napiprojekt: links
 ```
@@ -89,12 +89,17 @@ Exit code: `0` all videos have subtitles, `2` some weren't found, `1` errors. Th
 **Where subtitles come from.** For each video, in order (the exact steps once per language):
 
 1. **NapiProjekt, exact file:** MD5 of the first 10 MiB, `POST api-napiprojekt3.php` (`mode=17`).
-2. **OpenSubtitles, exact file:** the OpenSubtitles moviehash.
-3. **Same film or episode, another release:**
+2. **Napisy24, exact file (Polish only):**
+   - **Request:** the OpenSubtitles moviehash, size and file name go to `CheckSub2.php`, the endpoint of Napisy24's own Windows client. No account is needed; videos under 10 MiB are skipped.
+   - **Length check:** Napisy24 sometimes answers with subtitles made for another release, so a file whose length doesn't fit the video is not used.
+   - **Errors:** never fail a video; after three in a row Napisy24 is skipped for the rest of the run.
+   - **Turning it off:** `"napisy24": {"enabled": false}` in `napi.json`, or the switch in the settings window.
+3. **OpenSubtitles, exact file:** the OpenSubtitles moviehash.
+4. **Same film or episode, another release:**
    - **Finding the film:** NapiProjekt usually knows which film a file belongs to even without subtitles (`mode=2` returns title, year, IMDb ID, and series/season/episode). Failing that, Napi uses the IMDb ID from the hash search, or the title and year from the file name, matched against original and alternative titles, accents ignored.
    - **Ranking:** language, human over machine translation, release-name similarity (source, resolution, codec, group), frame rate, popularity.
    - **Checks and sync:** a candidate whose length doesn't fit the video is skipped. The rest is converted to SRT and synced with alass; up to three candidates are tried.
-4. **Nothing found but the film is known:** napiprojekt.pl's public search opens in your browser with the film's title. A small local page submits the search form; the film's list of versions is two clicks away and needs no login.
+5. **Nothing found but the film is known:** napiprojekt.pl's public search opens in your browser with the film's title. A small local page submits the search form; the film's list of versions is two clicks away and needs no login.
    - **Why it's manual:** the API has no call that lists versions, and the site is behind a Cloudflare bot check that only a real browser passes.
    - **No direct link:** the film page the API's ID leads to needs a login.
 
@@ -143,7 +148,7 @@ go test ./...       # NAPI_LIVE=1 also queries napiprojekt.pl
 | package | |
 |---|---|
 | `cmd/napi`, `cmd/napiw` | command-line tool and Windows interface |
-| `internal/napi`, `internal/osdb` | NapiProjekt and OpenSubtitles clients |
+| `internal/napi`, `internal/n24`, `internal/osdb` | NapiProjekt, Napisy24 and OpenSubtitles clients |
 | `internal/batch` | the per-video pipeline, existing-file handling, re-sync |
 | `internal/subs`, `internal/media` | subtitle formats and charsets; frame rate and duration from video headers |
 | `internal/subsync` | alass download and invocation |
@@ -153,6 +158,6 @@ go test ./...       # NAPI_LIVE=1 also queries napiprojekt.pl
 
 Napi is released under the [MIT licence](LICENSE).
 
-- **Services:** subtitles come from [NapiProjekt](https://napiprojekt.pl) and [OpenSubtitles](https://www.opensubtitles.com). Napi is not affiliated with either; please respect their terms and limits.
+- **Services:** subtitles come from [NapiProjekt](https://napiprojekt.pl), [Napisy24](https://napisy24.pl) and [OpenSubtitles](https://www.opensubtitles.com). Napi is not affiliated with any of them; please respect their terms and limits.
 - **Sync:** done by [alass](https://github.com/kaegi/alass) (GPL-3.0) with [FFmpeg](https://ffmpeg.org). Both are downloaded at first use, not distributed with Napi.
 - **Libraries:** built with [Wails](https://wails.io) (MIT), [Cobra](https://github.com/spf13/cobra) (Apache-2.0) and the Go `x/text` and `x/sys` packages (BSD-3-Clause).

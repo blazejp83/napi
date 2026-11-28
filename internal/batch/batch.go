@@ -16,6 +16,7 @@ import (
 
 	"github.com/blazejp83/napi/internal/config"
 	"github.com/blazejp83/napi/internal/media"
+	"github.com/blazejp83/napi/internal/n24"
 	"github.com/blazejp83/napi/internal/napi"
 	"github.com/blazejp83/napi/internal/osdb"
 	"github.com/blazejp83/napi/internal/subs"
@@ -30,6 +31,7 @@ type Step string
 const (
 	StepHash     Step = "hash"     // reading the file
 	StepNapi     Step = "napi"     // asking NapiProjekt
+	StepN24      Step = "n24"      // asking Napisy24
 	StepOS       Step = "os"       // searching OpenSubtitles
 	StepDownload Step = "download" // downloading a candidate
 	StepSync     Step = "sync"     // aligning to the audio
@@ -46,6 +48,7 @@ type Source string
 
 const (
 	FromNapi     Source = "napiprojekt"
+	FromN24      Source = "napisy24"
 	FromOS       Source = "opensubtitles"
 	FromOSSynced Source = "opensubtitles+sync"
 	// FromNapiOther is another version from a napiprojekt: link, synced.
@@ -81,6 +84,11 @@ type Result struct {
 
 	movie    *napi.Movie // cached MovieInfo result while processing
 	lookedUp bool
+	// The OpenSubtitles moviehash and size, computed once and shared by
+	// Napisy24 and OpenSubtitles.
+	osHash   string
+	osSize   int64
+	osHashed bool
 	Output   string
 	Warning  string
 	Err      error
@@ -165,6 +173,14 @@ type OpenSubtitles interface {
 	Feature(ctx context.Context, imdbID int) (*osdb.Feature, error)
 }
 
+// Napisy24 looks a file up by its hashes; *n24.Client implements it.
+type Napisy24 interface {
+	Check(ctx context.Context, q n24.Query) (*n24.Result, error)
+}
+
+// ClientVersion is napi's version, sent to Napisy24; the app package sets it.
+var ClientVersion = "dev"
+
 // Syncer aligns SubRip text to a video's audio; *subsync.Tools implements it.
 type Syncer interface {
 	Sync(ctx context.Context, video, srt string) (string, error)
@@ -177,6 +193,7 @@ type Runner struct {
 	Client     Downloader
 	Movies     MovieLookup
 	OS         OpenSubtitles // nil when no API key is configured
+	N24        Napisy24      // nil when disabled
 	RequestGap time.Duration
 	// NewSyncer prepares the sync tool on first use (it may download it).
 	NewSyncer func(ctx context.Context) (Syncer, error)
@@ -196,6 +213,10 @@ type Runner struct {
 	osMu  sync.Mutex
 	osOff string // why OpenSubtitles was disabled for the rest of the run
 
+	n24Mu    sync.Mutex
+	n24Fails int    // consecutive Napisy24 failures
+	n24Off   string // why Napisy24 was disabled for the rest of the run
+
 	syncOnce sync.Once
 	syncer   Syncer
 	syncErr  error
@@ -212,6 +233,9 @@ func NewRunner(cfg config.Config) *Runner {
 	r := &Runner{Config: cfg, Client: nc, Movies: nc, RequestGap: 200 * time.Millisecond}
 	if o := cfg.OpenSubtitles; o.APIKey != "" {
 		r.OS = osdb.NewClient(o.APIKey, o.Username, o.Password, o.UserAgent)
+	}
+	if cfg.Napisy24.Enabled {
+		r.N24 = n24.NewClient(cfg.Napisy24.Endpoint, ClientVersion)
 	}
 	r.NewSyncer = func(ctx context.Context) (Syncer, error) { return subsync.Ensure(ctx, cfg.AlassPath) }
 	return r
@@ -293,6 +317,12 @@ func (r *Runner) process(ctx context.Context, video string) Result {
 		if !errors.Is(err, napi.ErrNotFound) {
 			res.Status, res.Err = Failed, err
 			return res
+		}
+		if lang == "PL" {
+			if content, ok := r.n24Search(ctx, video, hash, &res); ok {
+				res.Lang, res.Source = lang, FromN24
+				return r.finish(res, r.save(video, content, lang, &res))
+			}
 		}
 		if r.osEnabled(&res) == nil {
 			continue
@@ -392,8 +422,92 @@ func addWarning(res *Result, w string) {
 	res.Warning += w
 }
 
+// moviehash returns the video's OpenSubtitles hash and size, reading the
+// file once per video.
+func (r *Runner) moviehash(video string, res *Result) (string, int64, error) {
+	if !res.osHashed {
+		res.osHashed = true
+		var err error
+		if res.osHash, res.osSize, err = osdb.FileHash(video); err != nil {
+			res.osHash = ""
+		}
+	}
+	if res.osHash == "" {
+		return "", res.osSize, errors.New("no OpenSubtitles hash")
+	}
+	return res.osHash, res.osSize, nil
+}
+
+// n24Search asks Napisy24 for Polish subtitles. Napisy24 never fails a video:
+// errors become warnings, and repeated ones turn it off for the run. A file
+// whose length does not fit the video (it can be made for another release)
+// is not used.
+func (r *Runner) n24Search(ctx context.Context, video, hash string, res *Result) ([]byte, bool) {
+	c := r.n24Enabled(res)
+	if c == nil {
+		return nil, false
+	}
+	fh, size, err := r.moviehash(video, res)
+	if err != nil || size < n24.MinSize {
+		return nil, false
+	}
+	r.step(video, StepN24)
+	var hit *n24.Result
+	err = r.retry(ctx, func() (err error) {
+		hit, err = c.Check(ctx, n24.Query{MovieHash: fh, NapiHash: hash, Size: size, FileName: filepath.Base(video)})
+		return err
+	})
+	switch {
+	case ctx.Err() != nil:
+		return nil, false
+	case errors.Is(err, n24.ErrNotFound):
+		r.n24Done(nil, res)
+		return nil, false
+	case err != nil:
+		r.n24Done(err, res)
+		return nil, false
+	}
+	r.n24Done(nil, res)
+	if _, cues, err := toCues(video, hit.Content, r.Config.DefaultFPS); err == nil {
+		if err := plausibleLength(video, cues); err != nil {
+			addWarning(res, fmt.Sprintf("Napisy24 (%s): %v", hit.FileName, err))
+			return nil, false
+		}
+	}
+	return hit.Content, true
+}
+
+// n24Enabled returns the Napisy24 client, or nil when it is off.
+func (r *Runner) n24Enabled(res *Result) Napisy24 {
+	if r.N24 == nil {
+		return nil
+	}
+	r.n24Mu.Lock()
+	defer r.n24Mu.Unlock()
+	if r.n24Off != "" {
+		addWarning(res, r.n24Off)
+		return nil
+	}
+	return r.N24
+}
+
+// n24Done records the outcome of a Napisy24 request: three failures in a row
+// disable it for the rest of the run.
+func (r *Runner) n24Done(err error, res *Result) {
+	r.n24Mu.Lock()
+	defer r.n24Mu.Unlock()
+	if err == nil {
+		r.n24Fails = 0
+		return
+	}
+	addWarning(res, "Napisy24: "+err.Error())
+	if r.n24Fails++; r.n24Fails >= 3 && r.n24Off == "" {
+		r.n24Off = "Napisy24 turned off for this run after repeated errors"
+	}
+}
+
 func (r *Runner) osSearchHash(ctx context.Context, video string, res *Result) []osdb.Subtitle {
-	h, _, err := osdb.FileHash(video)
+	h, _, err := r.moviehash(video, res)
 	if err != nil {
 		return nil
 	}

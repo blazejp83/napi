@@ -225,6 +225,7 @@ function fill(s) {
   $("s-overwrite").checked = c.overwrite;
   $("s-recursive").checked = c.recursive;
   $("s-sync").checked = c.sync;
+  $("s-n24").checked = !c.napisy24 || c.napisy24.enabled;
   $("s-apikey").value = c.openSubtitles.apiKey || "";
   $("s-user").value = c.openSubtitles.username || "";
   $("s-pass").value = c.openSubtitles.password || "";
@@ -243,6 +244,7 @@ function collect() {
   c.overwrite = $("s-overwrite").checked;
   c.recursive = $("s-recursive").checked;
   c.sync = $("s-sync").checked;
+  c.napisy24 = { ...(c.napisy24 || {}), enabled: $("s-n24").checked };
   c.openSubtitles.apiKey = $("s-apikey").value.trim();
   c.openSubtitles.username = $("s-user").value.trim();
   c.openSubtitles.password = $("s-pass").value;

@@ -18,6 +18,8 @@ import (
 // Version is set at build time with -ldflags "-X github.com/blazejp83/napi/internal/app.Version=...".
 var Version = "dev"
 
+func init() { batch.ClientVersion = Version }
+
 // WriteCSV writes one row per result.
 func WriteCSV(path string, results []batch.Result) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -72,6 +74,8 @@ func Describe(r batch.Result) string {
 			s += fmt.Sprintf(" @%.3f (%s)", r.FPS, r.FPSFrom)
 		}
 		switch r.Source {
+		case batch.FromN24:
+			s += " [Napisy24]"
 		case batch.FromOS:
 			s += " [OpenSubtitles]"
 		case batch.FromOSSynced:

@@ -18,6 +18,7 @@ import (
 	"github.com/blazejp83/napi/internal/config"
 	"github.com/blazejp83/napi/internal/media"
 	"github.com/blazejp83/napi/internal/napi"
+	"github.com/blazejp83/napi/internal/osdb"
 	"github.com/blazejp83/napi/internal/subs"
 	"github.com/blazejp83/napi/internal/winui"
 )
@@ -181,7 +182,7 @@ func displayPath(video string, roots []string) string {
 func hashCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "hash <file>...",
-		Short: "Print the NapiProjekt hash and frame rate of video files",
+		Short: "Print the NapiProjekt and OpenSubtitles/Napisy24 hashes and frame rate of video files",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			for _, p := range args {
@@ -193,7 +194,11 @@ func hashCmd() *cobra.Command {
 				if v, src, err := media.FrameRate(p); err == nil {
 					fps = fmt.Sprintf("%.3f (%s)", v, src)
 				}
-				fmt.Printf("%s  fps %s  %s\n", h, fps, p)
+				oh := "-"
+				if v, size, err := osdb.FileHash(p); err == nil {
+					oh = fmt.Sprintf("%s %d", v, size)
+				}
+				fmt.Printf("%s  moviehash %s  fps %s  %s\n", h, oh, fps, p)
 			}
 			return nil
 		},

@@ -63,6 +63,7 @@ type PageView struct {
 var stepText = map[batch.Step]string{
 	batch.StepHash:     "Czytam plik",
 	batch.StepNapi:     "Szukam w NapiProjekt",
+	batch.StepN24:      "Szukam w Napisy24",
 	batch.StepOS:       "Szukam w OpenSubtitles",
 	batch.StepDownload: "Pobieram napisy",
 	batch.StepSync:     "Synchronizuję z dźwiękiem filmu",
@@ -263,6 +264,8 @@ func singleMessage(r batch.Result) (string, string) {
 				return "ok", "Jedyne dostępne napisy: tłumaczenie maszynowe z innej wersji, " + syncedHow(r) + "."
 			}
 			return "ok", "Napisy z innej wersji, " + syncedHow(r) + "."
+		case batch.FromN24:
+			return "ok", "Pobrano napisy z Napisy24 (" + r.Lang + ")."
 		case batch.FromOS:
 			return "ok", "Pobrano napisy z OpenSubtitles (" + r.Lang + ")."
 		}
@@ -423,6 +426,8 @@ func resultText(r batch.Result) string {
 	switch r.Status {
 	case batch.Downloaded:
 		switch r.Source {
+		case batch.FromN24:
+			return "Pobrano z Napisy24 (" + r.Lang + ")"
 		case batch.FromOS:
 			return "Pobrano z OpenSubtitles (" + r.Lang + ")"
 		case batch.FromOSSynced:
