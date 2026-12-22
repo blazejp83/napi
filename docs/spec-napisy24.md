@@ -75,7 +75,44 @@ OK-2[i]|res:1920x960|time:01:54:02|fps:23.976|imdb:1517268|ilea:6|ftitle:Barbie|
 | Where.the.Crawdads.Sing.2022…RARBG.mp4 | `OK-1` | none (film known, German title returned) |
 | Pirates of the Caribbean On Stranger Tides [Esperanza].mkv | `OK-0` | none |
 
+**Timing check (2026-11-29).** NapiProjekt has exact-file Polish subtitles for all four `OK-2` videos. Matching identical lines between the two files gives a median offset of 0.00 s for each film; 80% of lines are within ±0.04 s for Leave the World Behind, which is the 0.1 s resolution of NapiProjekt's MPL2 file. This includes Indiana Jones, whose ZIP entry is named after another release: NapiProjekt serves the same 105,644-byte file for this hash. So a Napisy24 hit that passes the length check was in sync in every sample, and re-syncing hits (phase 2 item A) isn't worth it. The sample is small and biased: these are films NapiProjekt also has.
+
 Field checks on the Barbie file: plain values → `OK-0`; `postVer="napi 0.8"` → `OK-2`; no `postVer` → `OK-2`; `md` only → `OK-0`; `fh` only → `OK-2`; `nl=en` → the same Polish `OK-2`.
+
+### 2.2 Series (probe 2026-11-29)
+
+**Hash lookup on episodes.** The first episode of 18 shows from `Z:\multimedia\Seriale` (`CheckSub2.php`, plus NapiProjekt `mode=17` PL):
+
+| Napisy24 reply | episodes | NapiProjekt also has it |
+|---|---|---|
+| `OK-2` (subtitles) | 3: Black Bird, Crystal Lake, Foundation S02 | 3 of 3 |
+| `OK-1` (episode known) | 4: 11.22.63, Babylon Berlin, His and Hers, Hysteria | 3 of 4 |
+| `OK-0` | 11 | 5 of 11 |
+
+- **No new subtitles:** the hash lookup found none that NapiProjekt doesn't already have.
+- **IMDb IDs:** for episodes it returns the **episode's** own ID (11.22.63 E01 → 4460418; the series is tt2879552). Some `ftitle` values are the literal `INVALID`.
+
+**The series catalogue is a separate, website-only service:**
+1. **Series page:** `https://napisy24.pl/serial/<Title>`, with `+` for spaces (the site's own links), or `/serial?imid=tt<episode id>`. `run/ShowInfo.php?id=tt<id>` redirects there for an episode ID; for the series ID it redirected to a dead third-party site.
+   - The page sets `titleN24="<title>"` and `imdbN24="tt<series id>"`.
+   - Episodes are rows `<tr id="sezon1x1" data-sezon="1" data-epizod="1" data-nid="92336">`, with title, premiere date and download count.
+   - An unknown title still returns HTTP 200, with no episode rows and an empty `imdbN24`.
+2. **Versions of an episode:** `POST https://napisy24.pl/run/pages/serial_napis.php` with `serial=<titleN24>&sezon=1&epizod=1&nid=<data-nid>`, anonymous (from `run/js/serial.js`).
+   - Returns a JSON array, one entry per version: `{napisid, serial, pobran, table}`.
+   - The `table` HTML holds: the release names it was made for, running time, resolution, fps, file size, translator/sync/correction credits, and download links.
+3. **Download:** `https://napisy24.pl/download?napisId=<id>&typ=sru|sr|mpl2|mdvd`. **Needs a logged-in Napisy24 account**: anonymous requests get HTTP 403 "Nie masz uprawnień… zaloguj się". The site is Joomla with Community Builder, and accounts are free. The login flow is not reverse-engineered yet, because that needs an account.
+
+**Coverage.** Six of the probed shows have no NapiProjekt subtitles (Heweliusz, a Polish production, aside). The catalogue has 2 of them:
+- **11.22.63:** 8 episodes. S01E01 has 3 versions, including BDRip.x264-MAYHEM at **01:20:45**, the exact running time of the local BluRay file.
+- **FROM:** 31 episodes. S01E01 has 3 versions (WEBRip ION10 / AMZN TEPES / WEB GOSSIP, 00:52:27–00:52:35).
+
+Apple Cider Vinegar, Boy Swallows Universe, Dying for Sex and East of Eden have no page.
+
+**Conclusion:** for series, Napisy24's value is the catalogue, not the hash lookup. Using it means:
+- finding the series page (title guessed from the file name, or the IMDb ID);
+- picking the version by release name and running time;
+- downloading with the user's Napisy24 login;
+- syncing when the version isn't an exact running-time match, through the existing other-release path.
 
 ## 3. Behaviour
 
