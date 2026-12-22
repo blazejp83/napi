@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -89,6 +90,11 @@ func releaseScore(videoName, release string) float64 {
 
 // Rank orders candidates for a video, best first, dropping ones that cannot
 // be used: foreign-parts-only, multi-file (CD1/CD2) and fileless results.
+// For an episode, results whose release or file name names another episode
+// come last in their language: an upload filed under S03E01 whose file is
+// "Show.S02E01.pl" is often another episode, which the length check cannot
+// tell apart, but it can also be the right one numbered another way (the
+// BBC's Strike S01E04 is S02E01 elsewhere), so it stays as a last resort.
 // Languages earlier in langs win over later ones, then human translations
 // over machine ones, then the release-name, frame-rate and popularity score.
 func Rank(cands []Subtitle, videoName string, videoFPS float64, langs []string) []Subtitle {
@@ -99,10 +105,12 @@ func Rank(cands []Subtitle, videoName string, videoFPS float64, langs []string) 
 	type scored struct {
 		s       Subtitle
 		lang    int
+		otherEp bool
 		machine bool
 		score   float64
 	}
 	var out []scored
+	video := GuessTitle(videoName)
 	for _, s := range cands {
 		lr, ok := langRank[strings.ToLower(s.Language)]
 		if !ok || s.ForeignPartsOnly || len(s.Files) != 1 {
@@ -126,11 +134,15 @@ func Rank(cands []Subtitle, videoName string, videoFPS float64, langs []string) 
 			sc += 0.5
 		}
 		sc += math.Log10(1+float64(s.DownloadCount)) / 2
-		out = append(out, scored{s, lr, s.AITranslated || s.MachineTranslated, sc})
+		otherEp := video.Episode > 0 && (otherEpisode(s.Release, video) || otherEpisode(s.Files[0].Name, video))
+		out = append(out, scored{s, lr, otherEp, s.AITranslated || s.MachineTranslated, sc})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].lang != out[j].lang {
 			return out[i].lang < out[j].lang
+		}
+		if out[i].otherEp != out[j].otherEp {
+			return !out[i].otherEp
 		}
 		if out[i].machine != out[j].machine {
 			return !out[i].machine // human translations first
@@ -142,6 +154,18 @@ func Rank(cands []Subtitle, videoName string, videoFPS float64, langs []string) 
 		res[i] = o.s
 	}
 	return res
+}
+
+// otherEpisode reports whether name carries an SxxEyy tag for an episode
+// other than the video's.
+func otherEpisode(name string, video Guess) bool {
+	m := reSxxEyy.FindStringSubmatch(name)
+	if m == nil {
+		return false
+	}
+	season, _ := strconv.Atoi(m[2])
+	episode, _ := strconv.Atoi(m[3])
+	return season != video.Season || episode != video.Episode
 }
 
 var (

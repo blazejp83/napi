@@ -83,6 +83,24 @@ func TestRank(t *testing.T) {
 	}
 }
 
+// Candidates tagged with another episode come last but are kept.
+func TestRankOtherEpisode(t *testing.T) {
+	video := "Strike.S03E01.1080p.WEBRip.AAC.H264-DRKHLM.mkv"
+	cands := []Subtitle{
+		{ID: "s02e01", Language: "pl", Release: "webdl,webrip", Files: []File{{ID: 1, Name: "Cormoran.Strike.S02E01.pl"}}},
+		{ID: "e02", Language: "pl", Release: "Strike.S03E02.WEBRip", Files: []File{{ID: 2}}},
+		{ID: "ok", Language: "pl", Release: "strike.s03e01.hdtv.x264-mtb[ettv]", Files: []File{{ID: 3, Name: "strike.s03e01.hdtv"}}},
+		{ID: "untagged", Language: "pl", Release: "webdl", Files: []File{{ID: 4, Name: "napisy.pl"}}},
+	}
+	var ids []string
+	for _, s := range Rank(cands, video, 23.976, []string{"pl"}) {
+		ids = append(ids, s.ID)
+	}
+	if len(ids) != 4 || strings.Join(ids[:2], ",") != "ok,untagged" {
+		t.Fatalf("rank %v", ids)
+	}
+}
+
 func TestClient(t *testing.T) {
 	var logins, downloads int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
