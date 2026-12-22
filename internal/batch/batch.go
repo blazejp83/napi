@@ -732,9 +732,10 @@ func (r *Runner) syncTo(ctx context.Context, video, lang string, cues []subs.Cue
 	if err != nil {
 		return "", ref, fmt.Errorf("sync failed: %w", err)
 	}
-	// Re-render alass's output: it writes LF line endings.
+	// Re-render alass's output: it writes LF line endings, and keeps lines
+	// it moved before the start of the video (clamped to 0:00).
 	if out, err := subs.Parse(synced, subs.SubRip, 0); err == nil {
-		synced = subs.WriteSRT(out)
+		synced = subs.WriteSRT(subs.DropClamped(cues, out))
 	}
 	return synced, ref, nil
 }

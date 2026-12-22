@@ -146,3 +146,20 @@ func TestStripSDH(t *testing.T) {
 		t.Fatalf("got %q, want %q", strings.Join(texts, "|"), want)
 	}
 }
+
+func TestDropClamped(t *testing.T) {
+	s := time.Second
+	// A 50 s recap the video lacks: alass clamps it to 0, the rest moves back 50 s.
+	in := []Cue{{0, 2 * s, "recap 1"}, {40 * s, 42 * s, "recap 2"}, {51 * s, 52 * s, "a"}, {60 * s, 61 * s, "b"}}
+	out := []Cue{{0, 2 * s, "recap 1"}, {0, 2 * s, "recap 2"}, {s, 2 * s, "a"}, {10 * s, 11 * s, "b"}}
+	got := DropClamped(in, out)
+	if len(got) != 2 || got[0].Text != "a" {
+		t.Fatalf("got %+v", got)
+	}
+	// A line at the very start that stays there, with a 25→23.976 fps slow-down.
+	in = []Cue{{0, 2 * s, "x"}, {2 * s, 3 * s, "y"}, {102 * s, 103 * s, "z"}}
+	out = []Cue{{0, 2 * s, "x"}, {2085 * time.Millisecond, 3 * s, "y"}, {106355 * time.Millisecond, 107 * s, "z"}}
+	if got := DropClamped(in, out); len(got) != 3 {
+		t.Fatalf("dropped a cue that belongs at 0: %+v", got)
+	}
+}
